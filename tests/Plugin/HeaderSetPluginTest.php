@@ -15,10 +15,14 @@ class HeaderSetPluginTest extends TestCase
     public function testSetsHeaders(): void
     {
         $request = $this->createMock(RequestInterface::class);
+        $expectedHeaders = [['foo', 'bar'], ['baz', 'qux']];
         $request->expects($this->exactly(2))
             ->method('withHeader')
-            ->withConsecutive(['foo', 'bar'], ['baz', 'qux'])
-            ->willReturnSelf();
+            ->willReturnCallback(function (string $name, $value) use (&$expectedHeaders, $request) {
+                $this->assertSame(array_shift($expectedHeaders), [$name, $value]);
+
+                return $request;
+            });
 
         $plugin = new HeaderSetPlugin(['foo' => 'bar', 'baz' => 'qux']);
 

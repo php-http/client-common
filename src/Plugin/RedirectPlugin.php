@@ -178,7 +178,7 @@ final class RedirectPlugin implements Plugin
 
             $uri = $this->createUri($response, $request);
             $redirectRequest = $this->buildRedirectRequest($request, $uri, $statusCode);
-            $chainIdentifier = \PHP_VERSION_ID < 70200 ? spl_object_hash((object) $first) : (string) spl_object_id((object) $first);
+            $chainIdentifier = (string) spl_object_id((object) $first);
 
             // the identifier can be reused once the chain is finished, so the chain that starts it also clears it
             $startsChain = !array_key_exists($chainIdentifier, $this->circularDetection);

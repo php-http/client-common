@@ -24,22 +24,22 @@ class DecoderPluginTest extends TestCase
         $response = $this->createMock(ResponseInterface::class);
         $stream = $this->createMock(StreamInterface::class);
 
+        $expectedHeaders = ['Accept-Encoding', 'TE'];
         $request->expects($this->exactly(2))
             ->method('withHeader')
-            ->withConsecutive(
-                [$this->equalTo('Accept-Encoding'), $this->isType('array')],
-                [$this->equalTo('TE'), $this->callback(function (array $encodings) {
-                    $this->assertContains('chunked', $encodings);
+            ->willReturnCallback(function (string $name, $value) use (&$expectedHeaders, $request) {
+                $this->assertSame(array_shift($expectedHeaders), $name);
+                $this->assertIsArray($value);
+                if ('TE' === $name) {
+                    $this->assertContains('chunked', $value);
+                }
 
-                    return true;
-                })]
-            )
-            ->willReturnSelf();
+                return $request;
+            });
 
         $response->expects($this->exactly(2))
             ->method('hasHeader')
-            ->withConsecutive(['Transfer-Encoding'], ['Content-Encoding'])
-            ->willReturnOnConsecutiveCalls(true, false);
+            ->willReturnCallback($this->expectHeaderChecks(['Transfer-Encoding' => true, 'Content-Encoding' => false]));
         $response->expects($this->once())->method('getHeader')->with('Transfer-Encoding')->willReturn(['chunked']);
         $response->expects($this->once())->method('getBody')->willReturn($stream);
         $response->expects($this->once())->method('withBody')->with($this->isInstanceOf(DechunkStream::class))->willReturnSelf();
@@ -64,8 +64,7 @@ class DecoderPluginTest extends TestCase
 
         $response->expects($this->exactly(2))
             ->method('hasHeader')
-            ->withConsecutive(['Transfer-Encoding'], ['Content-Encoding'])
-            ->willReturnOnConsecutiveCalls(false, true);
+            ->willReturnCallback($this->expectHeaderChecks(['Transfer-Encoding' => false, 'Content-Encoding' => true]));
         $response->expects($this->once())->method('getHeader')->with('Content-Encoding')->willReturn(['gzip']);
         $response->expects($this->once())->method('getBody')->willReturn($stream);
         $response->expects($this->once())->method('withBody')->with($this->isInstanceOf(GzipDecodeStream::class))->willReturnSelf();
@@ -90,8 +89,7 @@ class DecoderPluginTest extends TestCase
 
         $response->expects($this->exactly(2))
             ->method('hasHeader')
-            ->withConsecutive(['Transfer-Encoding'], ['Content-Encoding'])
-            ->willReturnOnConsecutiveCalls(false, true);
+            ->willReturnCallback($this->expectHeaderChecks(['Transfer-Encoding' => false, 'Content-Encoding' => true]));
         $response->expects($this->once())->method('getHeader')->with('Content-Encoding')->willReturn(['deflate']);
         $response->expects($this->once())->method('getBody')->willReturn($stream);
         $response->expects($this->once())->method('withBody')->with($this->isInstanceOf(DecompressStream::class))->willReturnSelf();
@@ -135,14 +133,30 @@ class DecoderPluginTest extends TestCase
     private function mockRequestWithHeaders(): RequestInterface
     {
         $request = $this->createMock(RequestInterface::class);
+        $expectedHeaders = ['Accept-Encoding', 'TE'];
         $request->expects($this->exactly(2))
             ->method('withHeader')
-            ->withConsecutive(
-                [$this->equalTo('Accept-Encoding'), $this->isType('array')],
-                [$this->equalTo('TE'), $this->isType('array')]
-            )
-            ->willReturnSelf();
+            ->willReturnCallback(function (string $name, $value) use (&$expectedHeaders, $request) {
+                $this->assertSame(array_shift($expectedHeaders), $name);
+                $this->assertIsArray($value);
+
+                return $request;
+            });
 
         return $request;
+    }
+
+    /**
+     * Returns a hasHeader() callback that expects the given header names in order and answers with the mapped value.
+     *
+     * @param array<string, bool> $checks
+     */
+    private function expectHeaderChecks(array $checks): \Closure
+    {
+        return function (string $name) use (&$checks): bool {
+            $this->assertSame(array_key_first($checks), $name);
+
+            return array_shift($checks);
+        };
     }
 }

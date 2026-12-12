@@ -15,15 +15,18 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v7
 
-      - name: Remove phpspec
-        run: composer remove --dev friends-of-phpspec/phpspec-code-coverage phpspec/phpspec
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.1'
+          tools: composer:v2, phpstan
+          coverage: none
+
+      - name: Install dependencies
+        run: composer update --no-dev --prefer-dist --no-interaction --no-progress
 
       - name: PHPStan
-        uses: docker://oskarstark/phpstan-ga
-        env:
-          REQUIRE_DEV: false
-        with:
-          args: analyze --no-progress
+        run: phpstan analyze --no-progress
 
   php-cs-fixer:
       name: PHP-CS-Fixer

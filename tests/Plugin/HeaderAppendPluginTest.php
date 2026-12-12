@@ -15,10 +15,14 @@ class HeaderAppendPluginTest extends TestCase
     public function testAppendsHeaders(): void
     {
         $request = $this->createMock(RequestInterface::class);
+        $expectedHeaders = [['foo', 'bar'], ['baz', 'qux']];
         $request->expects($this->exactly(2))
             ->method('withAddedHeader')
-            ->withConsecutive(['foo', 'bar'], ['baz', 'qux'])
-            ->willReturnSelf();
+            ->willReturnCallback(function (string $name, $value) use (&$expectedHeaders, $request) {
+                $this->assertSame(array_shift($expectedHeaders), [$name, $value]);
+
+                return $request;
+            });
 
         $plugin = new HeaderAppendPlugin(['foo' => 'bar', 'baz' => 'qux']);
 

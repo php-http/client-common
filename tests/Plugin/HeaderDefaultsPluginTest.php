@@ -15,10 +15,15 @@ class HeaderDefaultsPluginTest extends TestCase
     public function testSetsDefaultsWhenMissing(): void
     {
         $request = $this->createMock(RequestInterface::class);
+        $hasHeaderCalls = [['foo', false], ['baz', true]];
         $request->expects($this->exactly(2))
             ->method('hasHeader')
-            ->withConsecutive(['foo'], ['baz'])
-            ->willReturnOnConsecutiveCalls(false, true);
+            ->willReturnCallback(function (string $name) use (&$hasHeaderCalls) {
+                [$expectedName, $result] = array_shift($hasHeaderCalls);
+                $this->assertSame($expectedName, $name);
+
+                return $result;
+            });
         $request->expects($this->once())
             ->method('withHeader')
             ->with('foo', 'bar')
