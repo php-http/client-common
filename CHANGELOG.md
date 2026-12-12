@@ -1,6 +1,6 @@
 # Change Log
 
-## 2.7.4 - unreleased
+## 2.7.4 - 2026-12-12
 
 - Fix `spl_object_hash` deprecation on PHP 8.6.
 - Fix `RedirectPlugin` reporting a circular redirection when a new request reuses the identifier of a finished one,
