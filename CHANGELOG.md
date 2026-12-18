@@ -1,5 +1,9 @@
 # Change Log
 
+## Unreleased
+
+- Fix `QueryDefaultsPlugin` rewriting the existing query string: names such as `a.b` were turned into `a_b`, repeated names were collapsed and a name was not recognised as present when it contained a dot or a space.
+
 ## 2.7.4 - 2026-12-12
 
 - Fix `spl_object_hash` deprecation on PHP 8.6.
