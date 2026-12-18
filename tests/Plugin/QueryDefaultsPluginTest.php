@@ -33,6 +33,36 @@ class QueryDefaultsPluginTest extends TestCase
         });
     }
 
+    public function testKeepsExistingQueryUnchanged(): void
+    {
+        $plugin = new QueryDefaultsPlugin(['foo' => 'bar']);
+        $request = new Request('GET', 'https://example.com/?a.b=1&q=x%20y&id=1&id=2&flag');
+
+        $this->handle($plugin, $request, function (RequestInterface $request) {
+            $this->assertSame('a.b=1&q=x%20y&id=1&id=2&flag&foo=bar', $request->getUri()->getQuery());
+        });
+    }
+
+    public function testDoesNotOverrideExistingParameterWithDotInName(): void
+    {
+        $plugin = new QueryDefaultsPlugin(['a.b' => 'default']);
+        $request = new Request('GET', 'https://example.com/?a.b=1');
+
+        $this->handle($plugin, $request, function (RequestInterface $request) {
+            $this->assertSame('a.b=1', $request->getUri()->getQuery());
+        });
+    }
+
+    public function testDoesNotOverrideExistingArrayParameter(): void
+    {
+        $plugin = new QueryDefaultsPlugin(['filter' => ['x' => 'y'], 'foo' => 'bar']);
+        $request = new Request('GET', 'https://example.com/?filter%5Ba%5D=1');
+
+        $this->handle($plugin, $request, function (RequestInterface $request) {
+            $this->assertSame('filter%5Ba%5D=1&foo=bar', $request->getUri()->getQuery());
+        });
+    }
+
     private function handle(QueryDefaultsPlugin $plugin, RequestInterface $request, callable $assert): void
     {
         $plugin->handleRequest(
