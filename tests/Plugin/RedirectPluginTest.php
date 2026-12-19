@@ -160,11 +160,57 @@ class RedirectPluginTest extends TestCase
             'relative-path with ./' => ['https://example.com:8000/path/', './other?query=value', 'https://example.com:8000/path/other?query=value'],
             'relative-path with //' => ['https://example.com:8000/path/', 'other//sub?query=value', 'https://example.com:8000/path/other//sub?query=value'],
             'relative-path redirect with only query' => ['https://example.com:8000/path', '?query=value', 'https://example.com:8000/path?query=value'],
+            'relative-path redirect with only a fragment' => ['https://example.com/path?query=value', '#top', 'https://example.com/path?query=value#top'],
+            'relative-path ending in .' => ['https://example.com/a/b/c', '.', 'https://example.com/a/b/'],
+            'relative-path ending in ..' => ['https://example.com/a/b/c', '..', 'https://example.com/a/'],
+            'relative-path moving up twice without trailing slash' => ['https://example.com/a/b/c', '../..', 'https://example.com/'],
+            'relative-path ending in a segment followed by ..' => ['https://example.com/a/b/c', 'g/..', 'https://example.com/a/b/'],
+            'relative-path with a segment starting with ..' => ['https://example.com/a/b/c', '..g/../h', 'https://example.com/a/b/h'],
+            'relative-path moving up past the root' => ['https://example.com/a/b/c', '../../../g', 'https://example.com/g'],
+            'absolute-path with dot segments' => ['https://example.com/a/b/c', '/./g/../h', 'https://example.com/h'],
+            'absolute-path moving up past the root' => ['https://example.com/a/b/c', '/../g', 'https://example.com/g'],
+            'absolute URI with dot segments' => ['https://example.com/a/b/c', 'https://foo.com/x/../y', 'https://foo.com/y'],
         ];
     }
 
     /**
+     * The reference resolution examples of RFC 3986 section 5.4, except the empty reference, which the
+     * plugin rejects, and "g:h", which leaves HTTP.
+     *
+     * @see https://www.rfc-editor.org/rfc/rfc3986#section-5.4
+     */
+    public static function provideRfc3986Examples(): array
+    {
+        $examples = [
+            // normal examples
+            'g' => 'http://a/b/c/g', './g' => 'http://a/b/c/g', 'g/' => 'http://a/b/c/g/',
+            '/g' => 'http://a/g', '//g' => 'http://g', '?y' => 'http://a/b/c/d;p?y', 'g?y' => 'http://a/b/c/g?y',
+            '#s' => 'http://a/b/c/d;p?q#s', 'g#s' => 'http://a/b/c/g#s', 'g?y#s' => 'http://a/b/c/g?y#s',
+            ';x' => 'http://a/b/c/;x', 'g;x' => 'http://a/b/c/g;x', 'g;x?y#s' => 'http://a/b/c/g;x?y#s',
+            '.' => 'http://a/b/c/', './' => 'http://a/b/c/', '..' => 'http://a/b/', '../' => 'http://a/b/',
+            '../g' => 'http://a/b/g', '../..' => 'http://a/', '../../' => 'http://a/', '../../g' => 'http://a/g',
+            // abnormal examples
+            '../../../g' => 'http://a/g', '../../../../g' => 'http://a/g', '/./g' => 'http://a/g',
+            '/../g' => 'http://a/g', 'g.' => 'http://a/b/c/g.', '.g' => 'http://a/b/c/.g', 'g..' => 'http://a/b/c/g..',
+            '..g' => 'http://a/b/c/..g', './../g' => 'http://a/b/g', './g/.' => 'http://a/b/c/g/',
+            'g/./h' => 'http://a/b/c/g/h', 'g/../h' => 'http://a/b/c/h', 'g;x=1/./y' => 'http://a/b/c/g;x=1/y',
+            'g;x=1/../y' => 'http://a/b/c/y', 'g?y/./x' => 'http://a/b/c/g?y/./x', 'g?y/../x' => 'http://a/b/c/g?y/../x',
+            'g#s/./x' => 'http://a/b/c/g#s/./x', 'g#s/../x' => 'http://a/b/c/g#s/../x',
+            // the RFC allows this result for backward compatibility with non-strict parsers
+            'http:g' => 'http://a/b/c/g',
+        ];
+
+        $cases = [];
+        foreach ($examples as $location => $target) {
+            $cases[$location] = ['http://a/b/c/d;p?q', (string) $location, $target];
+        }
+
+        return $cases;
+    }
+
+    /**
      * @dataProvider provideRedirections
+     * @dataProvider provideRfc3986Examples
      */
     public function testTargetUriMappingFromLocationHeader(string $originalUri, string $locationUri, string $targetUri): void
     {
