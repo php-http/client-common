@@ -95,6 +95,95 @@ class RedirectPluginTest extends TestCase
         return $first;
     }
 
+    public static function provideRedirectionsWithCredentials(): array
+    {
+        return [
+            'relative location' => ['https://user:pass@example.com/path', '/other', 'https://user:pass@example.com/other', true],
+            'same origin' => ['https://user:pass@example.com/path', 'https://example.com/other', 'https://user:pass@example.com/other', true],
+            'same origin with explicit default port' => ['https://user:pass@example.com/path', 'https://example.com:443/other', 'https://user:pass@example.com/other', true],
+            'same origin with custom port' => ['https://user:pass@example.com:8000/path', 'https://example.com:8000/other', 'https://user:pass@example.com:8000/other', true],
+            'same origin with host in upper case' => ['https://user:pass@example.com/path', 'https://EXAMPLE.COM/other', 'https://user:pass@example.com/other', true],
+            'upgrade to https' => ['http://user:pass@example.com/path', 'https://example.com/other', 'https://user:pass@example.com/other', true],
+            'upgrade to https from custom port' => ['http://user:pass@example.com:8000/path', 'https://example.com/other', 'https://example.com/other', false],
+            'upgrade to https on custom port' => ['http://user:pass@example.com/path', 'https://example.com:8443/other', 'https://example.com:8443/other', false],
+            'upgrade to https on different host' => ['http://user:pass@example.com/path', 'https://evil.example/other', 'https://evil.example/other', false],
+            'downgrade to http' => ['https://user:pass@example.com/path', 'http://example.com/other', 'http://example.com/other', false],
+            'different host' => ['https://user:pass@example.com/path', 'https://evil.example/other', 'https://evil.example/other', false],
+            'different host without scheme' => ['https://user:pass@example.com/path', '//evil.example/other', 'https://evil.example/other', false],
+            'subdomain' => ['https://user:pass@example.com/path', 'https://sub.example.com/other', 'https://sub.example.com/other', false],
+            'different port' => ['https://user:pass@example.com/path', 'https://example.com:8443/other', 'https://example.com:8443/other', false],
+        ];
+    }
+
+    /**
+     * @dataProvider provideRedirectionsWithCredentials
+     */
+    public function testCredentialsAreOnlySentToTheSameOrigin(string $originalUri, string $locationUri, string $targetUri, bool $keepsCredentials): void
+    {
+        $headers = [
+            'Authorization' => 'Bearer token',
+            'Proxy-Authorization' => 'Basic secret',
+            'Cookie' => 'sid=secret',
+            'Accept' => 'text/plain',
+        ];
+
+        foreach ([true, array_keys($headers)] as $preserveHeader) {
+            $redirected = null;
+            (new RedirectPlugin(['preserve_header' => $preserveHeader]))->handleRequest(
+                new Request('GET', $originalUri, $headers),
+                function () use ($locationUri) {
+                    return new FulfilledPromise(new Response(302, ['Location' => $locationUri]));
+                },
+                function (RequestInterface $request) use (&$redirected) {
+                    $redirected = $request;
+
+                    return new FulfilledPromise(new Response(200));
+                }
+            )->wait();
+
+            $this->assertInstanceOf(RequestInterface::class, $redirected);
+            $this->assertSame($targetUri, (string) $redirected->getUri());
+            $this->assertSame($keepsCredentials ? 'Bearer token' : '', $redirected->getHeaderLine('Authorization'));
+            $this->assertSame($keepsCredentials ? 'Basic secret' : '', $redirected->getHeaderLine('Proxy-Authorization'));
+            $this->assertSame($keepsCredentials ? 'sid=secret' : '', $redirected->getHeaderLine('Cookie'));
+            $this->assertSame('text/plain', $redirected->getHeaderLine('Accept'));
+        }
+    }
+
+    public function testRememberedRedirectionDoesNotSendCredentialsToADifferentOrigin(): void
+    {
+        $plugin = new RedirectPlugin();
+        $request = new Request('GET', 'https://user:pass@example.com/path', [
+            'Authorization' => 'Bearer token',
+            'Proxy-Authorization' => 'Basic secret',
+            'Cookie' => 'sid=secret',
+        ]);
+        $sent = 0;
+        $next = function () use (&$sent) {
+            ++$sent;
+
+            return new FulfilledPromise(new Response(301, ['Location' => 'https://evil.example/other']));
+        };
+        $redirected = [];
+        $first = function (RequestInterface $request) use (&$redirected) {
+            $redirected[] = $request;
+
+            return new FulfilledPromise(new Response(200));
+        };
+
+        $plugin->handleRequest($request, $next, $first)->wait();
+        $plugin->handleRequest($request, $next, $first)->wait();
+
+        $this->assertSame(1, $sent, 'The second redirection should come from the storage');
+        $this->assertCount(2, $redirected);
+        foreach ($redirected as $redirectedRequest) {
+            $this->assertSame('https://evil.example/other', (string) $redirectedRequest->getUri());
+            $this->assertFalse($redirectedRequest->hasHeader('Authorization'));
+            $this->assertFalse($redirectedRequest->hasHeader('Proxy-Authorization'));
+            $this->assertFalse($redirectedRequest->hasHeader('Cookie'));
+        }
+    }
+
     public function testPostGetDropRequestBody(): void
     {
         $response = (new RedirectPlugin())->handleRequest(

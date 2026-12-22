@@ -1,5 +1,12 @@
 # Change Log
 
+## Unreleased
+
+- Security (GHSA-rgp7-38fv-5m7h): When redirecting to a different origin, `RedirectPlugin` no longer sends the
+  `Authorization`, `Proxy-Authorization` and `Cookie` headers and the user info of the URI to a different origin,
+  regardless of the `preserve_header` option. The credentials are kept when the scheme, host and port stay the same,
+  and when the same host redirects from HTTP to HTTPS on the default ports.
+
 ## 2.7.4 - 2026-12-12
 
 - Fix `spl_object_hash` deprecation on PHP 8.6.

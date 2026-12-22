@@ -85,6 +85,8 @@ final class RedirectPlugin implements Plugin
      * true     will keep all previous headers (default value)
      * false    will ditch all previous headers
      * string[] will keep only headers with the specified names
+     *
+     * Authorization, Proxy-Authorization and Cookie are never sent to a different origin, regardless of this setting.
      */
     private $preserveHeader;
 
@@ -116,7 +118,9 @@ final class RedirectPlugin implements Plugin
      * @param array{'preserve_header'?: bool|string[], 'use_default_for_multiple'?: bool, 'strict'?: bool, 'stream_factory'?:StreamFactoryInterface} $config
      *
      * Configuration options:
-     *   - preserve_header: True keeps all headers, false remove all of them, an array is interpreted as a list of header names to keep
+     *   - preserve_header: True keeps all headers, false remove all of them, an array is interpreted as a list of header names to keep.
+     *     Regardless of this option, the Authorization, Proxy-Authorization and Cookie headers are removed when redirecting
+     *     to a different origin
      *   - use_default_for_multiple: Whether the location header must be directly used for a multiple redirection status code (300)
      *   - strict: When true, redirect codes 300, 301, 302 will not modify request method and body
      *   - stream_factory: If set, must be a PSR-17 StreamFactoryInterface - if not set, we try to discover one
@@ -249,6 +253,14 @@ final class RedirectPlugin implements Plugin
 
     private function buildRedirectRequest(RequestInterface $originalRequest, UriInterface $targetUri, int $statusCode): RequestInterface
     {
+        if (self::isCrossOrigin($originalRequest->getUri(), $targetUri)) {
+            // the credentials are meant for the original server only
+            $targetUri = $targetUri->withUserInfo('');
+            $originalRequest = $originalRequest->withoutHeader('Authorization');
+            $originalRequest = $originalRequest->withoutHeader('Proxy-Authorization');
+            $originalRequest = $originalRequest->withoutHeader('Cookie');
+        }
+
         $originalRequest = $originalRequest->withUri($targetUri);
 
         if (false !== $this->redirectCodes[$statusCode]['switch'] && !in_array($originalRequest->getMethod(), $this->redirectCodes[$statusCode]['switch']['unless'], true)) {
@@ -272,6 +284,28 @@ final class RedirectPlugin implements Plugin
         }
 
         return $originalRequest;
+    }
+
+    /**
+     * Whether the target has a different origin than the original URI and must not receive its credentials.
+     *
+     * The upgrade from HTTP to HTTPS on the default ports of the same host is not considered cross origin. It is common
+     * and exposes nothing new, as the credentials have already been sent to that host over an unencrypted connection.
+     */
+    private static function isCrossOrigin(UriInterface $original, UriInterface $target): bool
+    {
+        if (0 !== strcasecmp($original->getHost(), $target->getHost())) {
+            return true;
+        }
+
+        $originalPort = $original->getPort() ?? ('https' === $original->getScheme() ? 443 : 80);
+        $targetPort = $target->getPort() ?? ('https' === $target->getScheme() ? 443 : 80);
+
+        if ('http' === $original->getScheme() && 80 === $originalPort && 'https' === $target->getScheme() && 443 === $targetPort) {
+            return false;
+        }
+
+        return $original->getScheme() !== $target->getScheme() || $originalPort !== $targetPort;
     }
 
     /**
