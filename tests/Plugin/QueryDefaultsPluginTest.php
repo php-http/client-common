@@ -63,6 +63,52 @@ class QueryDefaultsPluginTest extends TestCase
         });
     }
 
+    public function testDoesNotOverrideExistingParameterWithBracketsInDefaultName(): void
+    {
+        $plugin = new QueryDefaultsPlugin(['filter[x]' => 'default', 'filter[y]' => 'default']);
+        $request = new Request('GET', 'https://example.com/?filter%5Bx%5D=1');
+
+        $this->handle($plugin, $request, function (RequestInterface $request) {
+            $this->assertSame('filter%5Bx%5D=1&filter%5By%5D=default', $request->getUri()->getQuery());
+        });
+    }
+
+    /**
+     * @dataProvider provideQueriesWithSpaceInName
+     */
+    public function testDoesNotOverrideExistingParameterWithSpaceInName(string $query): void
+    {
+        $plugin = new QueryDefaultsPlugin(['my param' => 'default']);
+        $request = new Request('GET', 'https://example.com/?'.$query);
+
+        $this->handle($plugin, $request, function (RequestInterface $request) use ($query) {
+            $this->assertSame($query, $request->getUri()->getQuery());
+        });
+    }
+
+    public static function provideQueriesWithSpaceInName(): array
+    {
+        return [
+            'encoded as +' => ['my+param=1'],
+            'encoded as %20' => ['my%20param=1'],
+        ];
+    }
+
+    public function testSeparatesDefaultsWithAmpersandRegardlessOfPhpConfiguration(): void
+    {
+        $plugin = new QueryDefaultsPlugin(['foo' => '1', 'bar' => '2']);
+        $request = new Request('GET', 'https://example.com/?test=true');
+
+        $previous = ini_set('arg_separator.output', ';');
+        try {
+            $this->handle($plugin, $request, function (RequestInterface $request) {
+                $this->assertSame('test=true&foo=1&bar=2', $request->getUri()->getQuery());
+            });
+        } finally {
+            ini_set('arg_separator.output', $previous);
+        }
+    }
+
     private function handle(QueryDefaultsPlugin $plugin, RequestInterface $request, callable $assert): void
     {
         $plugin->handleRequest(

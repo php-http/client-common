@@ -40,12 +40,13 @@ final class QueryDefaultsPlugin implements Plugin
         if ('' !== $query) {
             foreach (explode('&', $query) as $pair) {
                 $name = urldecode(explode('=', $pair, 2)[0]);
-                $bracket = strpos($name, '[');
-                $existing[false === $bracket || 0 === $bracket ? $name : substr($name, 0, $bracket)] = true;
+                // "filter[x]" marks both "filter[x]" and "filter" as present
+                $existing[$name] = true;
+                $existing[explode('[', $name, 2)[0]] = true;
             }
         }
 
-        $missing = http_build_query(array_diff_key($this->queryParams, $existing));
+        $missing = http_build_query(array_diff_key($this->queryParams, $existing), '', '&');
         if ('' !== $missing) {
             // The existing query is kept as is, so names such as "a.b", repeated names and valueless names survive
             $request = $request->withUri(
