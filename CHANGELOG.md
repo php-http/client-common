@@ -1,7 +1,10 @@
 # Change Log
 
-## Unreleased
+## 2.8.0 - 2026-12-22
 
+- Drop support for PHP < 8.1.
+- Drop support for Symfony < 5.4.
+- Drop support for `psr/http-message` version 1.
 - Fix `QueryDefaultsPlugin` rewriting the existing query string: names such as `a.b` were turned into `a_b`, repeated
   names were collapsed and a name was not recognised as present when it contained a dot, a space or brackets.
 - Fix `RedirectPlugin` resolving relative `Location` headers: `.` and `..` segments are now removed as RFC 3986
@@ -22,8 +25,6 @@
 ## 2.7.2 - 2024-09-24
 
 - Updated code to not raise warnings for nullable parameters in PHP 8.4.
-- drop support for php < 8.1
-- drop support for symfony < 5.4
 - Cleaned up PHPDoc comments.
 
 ## 2.7.1 - 2023-11-30
