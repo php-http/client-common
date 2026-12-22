@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Fix `QueryDefaultsPlugin` rewriting the existing query string: names such as `a.b` were turned into `a_b`, repeated
+  names were collapsed and a name was not recognised as present when it contained a dot, a space or brackets.
 - Fix `RedirectPlugin` resolving relative `Location` headers: `.` and `..` segments are now removed as RFC 3986
   describes, also at the end of the path, above the root and in absolute paths, and a location with only a fragment
   keeps the query of the original request.

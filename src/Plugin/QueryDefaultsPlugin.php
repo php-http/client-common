@@ -34,13 +34,25 @@ final class QueryDefaultsPlugin implements Plugin
     public function handleRequest(RequestInterface $request, callable $next, callable $first): Promise
     {
         $uri = $request->getUri();
+        $query = $uri->getQuery();
 
-        parse_str($uri->getQuery(), $query);
-        $query += $this->queryParams;
+        $existing = [];
+        if ('' !== $query) {
+            foreach (explode('&', $query) as $pair) {
+                $name = urldecode(explode('=', $pair, 2)[0]);
+                // "filter[x]" marks both "filter[x]" and "filter" as present
+                $existing[$name] = true;
+                $existing[explode('[', $name, 2)[0]] = true;
+            }
+        }
 
-        $request = $request->withUri(
-            $uri->withQuery(http_build_query($query))
-        );
+        $missing = http_build_query(array_diff_key($this->queryParams, $existing), '', '&');
+        if ('' !== $missing) {
+            // The existing query is kept as is, so names such as "a.b", repeated names and valueless names survive
+            $request = $request->withUri(
+                $uri->withQuery('' === $query ? $missing : $query.'&'.$missing)
+            );
+        }
 
         return $next($request);
     }
