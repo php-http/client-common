@@ -1,5 +1,11 @@
 # Change Log
 
+## Unreleased
+
+- Fix `RedirectPlugin` resolving relative `Location` headers: `.` and `..` segments are now removed as RFC 3986
+  describes, also at the end of the path, above the root and in absolute paths, and a location with only a fragment
+  keeps the query of the original request.
+
 ## 2.7.4 - 2026-12-12
 
 - Fix `spl_object_hash` deprecation on PHP 8.6.
