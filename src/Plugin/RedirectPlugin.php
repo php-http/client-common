@@ -303,30 +303,25 @@ final class RedirectPlugin implements Plugin
         // If relative, we need to check if we have an absolute path or not
 
         $path = array_key_exists('path', $parsedLocation) ? $parsedLocation['path'] : '';
+        $query = array_key_exists('query', $parsedLocation) ? $parsedLocation['query'] : '';
         if (!array_key_exists('host', $parsedLocation) && '/' !== $location[0]) {
             // the target is a relative-path reference, we need to merge it with the base path
             $originalPath = $uri->getPath();
             if ('' === $path) {
                 $path = $originalPath;
+                // a reference without a path or a query, such as "#fragment", keeps the query of the base
+                if (!array_key_exists('query', $parsedLocation)) {
+                    $query = $uri->getQuery();
+                }
             } elseif (($pos = strrpos($originalPath, '/')) !== false) {
                 $path = substr($originalPath, 0, $pos + 1).$path;
             } else {
                 $path = '/'.$path;
             }
-            /* replace '/./' or '/foo/../' with '/' */
-            $re = ['#(/\./)#', '#/(?!\.\.)[^/]+/\.\./#'];
-            for ($n = 1; $n > 0; $path = preg_replace($re, '/', $path, -1, $n)) {
-                if (null === $path) {
-                    throw new HttpException(sprintf('Failed to resolve Location %s', $location), $originalRequest, $redirectResponse);
-                }
-            }
-        }
-        if (null === $path) {
-            throw new HttpException(sprintf('Failed to resolve Location %s', $location), $originalRequest, $redirectResponse);
         }
         $uri = $uri
-            ->withPath($path)
-            ->withQuery(array_key_exists('query', $parsedLocation) ? $parsedLocation['query'] : '')
+            ->withPath(self::removeDotSegments($path))
+            ->withQuery($query)
             ->withFragment(array_key_exists('fragment', $parsedLocation) ? $parsedLocation['fragment'] : '')
         ;
 
@@ -345,5 +340,33 @@ final class RedirectPlugin implements Plugin
         }
 
         return $uri;
+    }
+
+    /**
+     * Removes the "." and ".." segments of a path as RFC 3986 section 5.2.4 describes.
+     *
+     * A ".." segment never climbs above the root, and a path that ends in "." or ".." ends in "/".
+     */
+    private static function removeDotSegments(string $path): string
+    {
+        $segments = explode('/', $path);
+        $last = count($segments) - 1;
+        $output = [];
+        foreach ($segments as $index => $segment) {
+            if ('.' !== $segment && '..' !== $segment) {
+                $output[] = $segment;
+                continue;
+            }
+
+            // the empty segment before the leading "/" of an absolute path stays
+            if ('..' === $segment && count($output) > 1) {
+                array_pop($output);
+            }
+            if ($index === $last) {
+                $output[] = '';
+            }
+        }
+
+        return implode('/', $output);
     }
 }
