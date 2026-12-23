@@ -24,6 +24,10 @@
   Deprecated not setting the `redirect_target` option. The default is `*` to allow all redirections, and will change to
   an empty array in version 3, to only allow the same origin.
 
+- [CookiePlugin Security] (GHSA-c864-42vw-6fh2): `CookiePlugin` no longer allows a server to set cookies for other domains. The
+  `Domain` attribute of a cookie must be the host of the request or a parent domain of it, and may not be a top level
+  domain. A `Domain` attribute without a value is ignored.
+
 ## 2.7.4 - 2026-12-12
 
 - Fix `spl_object_hash` deprecation on PHP 8.6.
