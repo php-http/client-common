@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Tests\Http\Client\Common\Plugin;
 
 use Http\Client\Common\Exception\CircularRedirectionException;
+use Http\Client\Common\Exception\DisallowedRedirectionException;
 use Http\Client\Common\Plugin\RedirectPlugin;
 use Http\Promise\FulfilledPromise;
 use Nyholm\Psr7\Factory\Psr17Factory;
@@ -13,6 +14,7 @@ use Nyholm\Psr7\Response;
 use PHPUnit\Framework\TestCase;
 use Psr\Http\Message\RequestInterface;
 use Psr\Http\Message\ResponseInterface;
+use Symfony\Component\OptionsResolver\Exception\InvalidOptionsException;
 
 class RedirectPluginTest extends TestCase
 {
@@ -182,6 +184,259 @@ class RedirectPluginTest extends TestCase
             $this->assertFalse($redirectedRequest->hasHeader('Proxy-Authorization'));
             $this->assertFalse($redirectedRequest->hasHeader('Cookie'));
         }
+    }
+
+    public static function provideAllowedRedirectTargets(): array
+    {
+        return [
+            'everything' => ['*', 'https://foo.com/other'],
+            'same origin, relative location' => [[], '/other'],
+            'same origin, absolute location' => [[], 'https://example.com/other'],
+            'same origin, upgrade to https' => [[], 'https://example.com/other', 'http://example.com/path'],
+            'same origin, different pattern' => ['https://foo.com', '/other'],
+            'same origin, several different patterns' => [['https://foo.com', 'https://bar.com'], '/other'],
+            'host' => ['https://foo.com', 'https://foo.com/other?query=value'],
+            'host in upper case' => ['HTTPS://FOO.COM', 'https://foo.com/other'],
+            'host with explicit default port' => ['https://foo.com:443', 'https://foo.com/other'],
+            'host with custom port' => ['https://foo.com:8443', 'https://foo.com:8443/other'],
+            'any scheme, http' => ['*://foo.com', 'http://foo.com/other'],
+            'any scheme, https' => ['*://foo.com', 'https://foo.com/other'],
+            'any host' => ['https://*', 'https://foo.com/other'],
+            'subdomain' => ['https://*.foo.com', 'https://bar.foo.com/other'],
+            'subdomain of several levels' => ['https://*.foo.com', 'https://a.b.foo.com/other'],
+            'first of several' => [['https://foo.com', 'https://bar.com'], 'https://foo.com/other'],
+            'last of several' => [['https://foo.com', 'https://bar.com'], 'https://bar.com/other'],
+        ];
+    }
+
+    /**
+     * @dataProvider provideAllowedRedirectTargets
+     *
+     * @param string|string[] $redirectTarget
+     */
+    public function testFollowsRedirectionToAllowedTarget($redirectTarget, string $location, string $originalUri = 'https://example.com/path'): void
+    {
+        $this->assertSame(200, $this->redirect($redirectTarget, $location, $originalUri)->getStatusCode());
+    }
+
+    public static function provideDisallowedRedirectTargets(): array
+    {
+        return [
+            'only same origin, different host' => [[], 'https://foo.com/other'],
+            'only same origin, subdomain' => [[], 'https://sub.example.com/other'],
+            'only same origin, different port' => [[], 'https://example.com:8443/other'],
+            'only same origin, downgrade to http' => [[], 'http://example.com/other'],
+            'different scheme' => ['https://foo.com', 'http://foo.com/other'],
+            'different port' => ['https://foo.com', 'https://foo.com:8443/other'],
+            'default port instead of custom port' => ['https://foo.com:8443', 'https://foo.com/other'],
+            'http on the https port' => ['*://foo.com', 'http://foo.com:443/other'],
+            'subdomain without wildcard' => ['https://foo.com', 'https://bar.foo.com/other'],
+            'domain is not a subdomain' => ['https://*.foo.com', 'https://foo.com/other'],
+            'same ending' => ['https://*.foo.com', 'https://evilfoo.com/other'],
+            'other character in place of a dot' => ['https://bar.foo.com', 'https://bar-foo.com/other'],
+            'allowed host as subdomain' => ['https://foo.com', 'https://foo.com.evil.example/other'],
+            'allowed host as user info' => ['https://foo.com', 'https://foo.com@evil.example/other'],
+            'allowed host in path' => ['https://*.foo.com', 'https://evil.example/.foo.com'],
+            'allowed host in query' => ['https://*.foo.com', 'https://evil.example?.foo.com'],
+            'several, none matches' => [['https://foo.com', 'https://bar.com'], 'https://baz.com/other'],
+        ];
+    }
+
+    /**
+     * @dataProvider provideDisallowedRedirectTargets
+     *
+     * @param string|string[] $redirectTarget
+     */
+    public function testDoesNotFollowRedirectionToDisallowedTarget($redirectTarget, string $location): void
+    {
+        $this->expectException(DisallowedRedirectionException::class);
+
+        $this->redirect($redirectTarget, $location, 'https://example.com/path');
+    }
+
+    public static function provideRedirectTargetsWithCredentials(): array
+    {
+        return [
+            'host' => ['https://foo.com', 'https://foo.com/other', true],
+            'host with port' => ['https://foo.com:8443', 'https://foo.com:8443/other', true],
+            'host with explicit http' => ['http://foo.com', 'http://foo.com/other', true],
+            'host with any scheme' => ['*://foo.com', 'https://foo.com/other', true],
+            'host with any scheme, http to http' => ['*://foo.com', 'http://foo.com/other', true, 'http'],
+            'host with any scheme, http to https' => ['*://foo.com', 'https://foo.com/other', true, 'http'],
+            'host with any scheme, https to http' => ['*://foo.com', 'http://foo.com/other', false],
+            'subdomain' => ['https://*.example.com', 'https://sub.example.com/other', true],
+            'subdomain with port' => ['https://*.example.com:8443', 'https://sub.example.com:8443/other', true],
+            'subdomain with any scheme' => ['*://*.example.com', 'https://sub.example.com/other', true],
+            'subdomain with any scheme, https to http' => ['*://*.example.com', 'http://sub.example.com/other', false],
+            'everything' => ['*', 'https://foo.com/other', false],
+            'any host' => ['https://*', 'https://foo.com/other', false],
+            'any host with port' => ['https://*:8443', 'https://foo.com:8443/other', false],
+            'any scheme and host' => ['*://*', 'https://foo.com/other', false],
+            'top level domain' => ['https://*.com', 'https://foo.com/other', false],
+            'top level domain with port' => ['https://*.com:8443', 'https://foo.com:8443/other', false],
+            'generic and specific pattern, both match' => [['*', 'https://foo.com'], 'https://foo.com/other', true],
+            'generic and specific pattern, only generic matches' => [['*', 'https://foo.com'], 'https://bar.com/other', false],
+        ];
+    }
+
+    /**
+     * @dataProvider provideRedirectTargetsWithCredentials
+     *
+     * @param string|string[] $redirectTarget
+     */
+    public function testCredentialsAreOnlySentToSpecificRedirectTargets($redirectTarget, string $location, bool $keepsCredentials, string $originalScheme = 'https'): void
+    {
+        $redirected = $this->getRedirectedRequest(['redirect_target' => $redirectTarget], $location, $originalScheme);
+
+        $this->assertSame($keepsCredentials ? 'user:pass' : '', $redirected->getUri()->getUserInfo());
+        $this->assertSame($keepsCredentials ? 'Bearer token' : '', $redirected->getHeaderLine('Authorization'));
+        $this->assertSame($keepsCredentials ? 'Basic secret' : '', $redirected->getHeaderLine('Proxy-Authorization'));
+        $this->assertSame($keepsCredentials ? 'sid=secret' : '', $redirected->getHeaderLine('Cookie'));
+        $this->assertSame('text/plain', $redirected->getHeaderLine('Accept'));
+    }
+
+    public function testPreserveHeaderIsRespectedForSpecificRedirectTargets(): void
+    {
+        $redirected = $this->getRedirectedRequest(['redirect_target' => 'https://foo.com', 'preserve_header' => ['Accept', 'Cookie']], 'https://foo.com/other', 'https');
+
+        $this->assertFalse($redirected->hasHeader('Authorization'));
+        $this->assertFalse($redirected->hasHeader('Proxy-Authorization'));
+        $this->assertSame('sid=secret', $redirected->getHeaderLine('Cookie'));
+        $this->assertSame('text/plain', $redirected->getHeaderLine('Accept'));
+    }
+
+    /**
+     * Get the request that follows the redirection of a request with credentials.
+     *
+     * @param array<string, mixed> $config
+     */
+    private function getRedirectedRequest(array $config, string $location, string $originalScheme): RequestInterface
+    {
+        $redirected = null;
+        (new RedirectPlugin($config))->handleRequest(
+            new Request('GET', $originalScheme.'://user:pass@example.com/path', [
+                'Authorization' => 'Bearer token',
+                'Proxy-Authorization' => 'Basic secret',
+                'Cookie' => 'sid=secret',
+                'Accept' => 'text/plain',
+            ]),
+            static function () use ($location) {
+                return new FulfilledPromise(new Response(302, ['Location' => $location]));
+            },
+            static function (RequestInterface $request) use (&$redirected) {
+                $redirected = $request;
+
+                return new FulfilledPromise(new Response(200));
+            }
+        )->wait();
+        $this->assertInstanceOf(RequestInterface::class, $redirected);
+
+        return $redirected;
+    }
+
+    public function testDisallowedRedirectionExceptionDoesNotContainSecrets(): void
+    {
+        try {
+            $this->redirect([], 'https://foo.com/other?token=secret#secret', 'https://user:secret@example.com/path');
+            $this->fail('The redirection should not be allowed.');
+        } catch (DisallowedRedirectionException $e) {
+            $this->assertStringContainsString('"https://foo.com"', $e->getMessage());
+            $this->assertStringNotContainsString('secret', $e->getMessage());
+            $this->assertSame(302, $e->getResponse()->getStatusCode());
+        }
+    }
+
+    public function testDisallowedPermanentRedirectionIsNotRemembered(): void
+    {
+        $plugin = new RedirectPlugin(['redirect_target' => []]);
+        $sent = 0;
+        $next = function () use (&$sent) {
+            ++$sent;
+
+            return new FulfilledPromise(new Response(301, ['Location' => 'https://foo.com/other']));
+        };
+        $first = function () {
+            $this->fail('The redirection should not be followed.');
+        };
+
+        for ($i = 1; $i <= 2; ++$i) {
+            try {
+                $plugin->handleRequest(new Request('GET', 'https://example.com/path'), $next, $first)->wait();
+                $this->fail('The redirection should not be allowed.');
+            } catch (DisallowedRedirectionException $e) {
+                $this->assertSame($i, $sent);
+            }
+        }
+    }
+
+    public static function provideInvalidRedirectTargets(): array
+    {
+        return [
+            'empty' => [''],
+            'no scheme' => ['foo.com'],
+            'unsupported scheme' => ['ftp://foo.com'],
+            'no host' => ['https://'],
+            'wildcard at the end of the host' => ['https://foo.*'],
+            'wildcard for a part of a label' => ['https://*foo.com'],
+            'user info' => ['https://user@foo.com'],
+            'path' => ['https://foo.com/path'],
+            'query' => ['https://foo.com?query'],
+            'fragment' => ['https://foo.com#fragment'],
+            'one of several' => [['https://foo.com', 'foo.com']],
+            'not a string' => [false],
+            'not a string in a list' => [[false]],
+        ];
+    }
+
+    /**
+     * @dataProvider provideInvalidRedirectTargets
+     *
+     * @param mixed $redirectTarget
+     */
+    public function testInvalidRedirectTarget($redirectTarget): void
+    {
+        $this->expectException(InvalidOptionsException::class);
+
+        new RedirectPlugin(['redirect_target' => $redirectTarget]);
+    }
+
+    public function testNotSettingRedirectTargetIsDeprecated(): void
+    {
+        $deprecations = [];
+        set_error_handler(static function (int $level, string $message) use (&$deprecations): bool {
+            $deprecations[] = $message;
+
+            return true;
+        }, \E_USER_DEPRECATED);
+
+        try {
+            new RedirectPlugin(['redirect_target' => '*']);
+            $this->assertSame([], $deprecations);
+
+            new RedirectPlugin();
+            $this->assertCount(1, $deprecations);
+            $this->assertStringContainsString('redirect_target', $deprecations[0]);
+        } finally {
+            restore_error_handler();
+        }
+    }
+
+    /**
+     * Let the server respond with a redirection, and the target of it with a success.
+     *
+     * @param string|string[] $redirectTarget
+     */
+    private function redirect($redirectTarget, string $location, string $originalUri): ResponseInterface
+    {
+        return (new RedirectPlugin(['redirect_target' => $redirectTarget]))->handleRequest(
+            new Request('GET', $originalUri),
+            static function () use ($location) {
+                return new FulfilledPromise(new Response(302, ['Location' => $location]));
+            },
+            static function () {
+                return new FulfilledPromise(new Response(200));
+            }
+        )->wait();
     }
 
     public function testPostGetDropRequestBody(): void

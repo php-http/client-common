@@ -6,6 +6,7 @@ namespace Http\Client\Common\Plugin;
 
 use GuzzleHttp\Psr7\Utils;
 use Http\Client\Common\Exception\CircularRedirectionException;
+use Http\Client\Common\Exception\DisallowedRedirectionException;
 use Http\Client\Common\Exception\MultipleRedirectionException;
 use Http\Client\Common\Plugin;
 use Http\Client\Exception\HttpException;
@@ -17,6 +18,7 @@ use Psr\Http\Message\ResponseInterface;
 use Psr\Http\Message\StreamFactoryInterface;
 use Psr\Http\Message\StreamInterface;
 use Psr\Http\Message\UriInterface;
+use Symfony\Component\OptionsResolver\Exception\InvalidOptionsException;
 use Symfony\Component\OptionsResolver\Options;
 use Symfony\Component\OptionsResolver\OptionsResolver;
 
@@ -27,6 +29,11 @@ use Symfony\Component\OptionsResolver\OptionsResolver;
  */
 final class RedirectPlugin implements Plugin
 {
+    /**
+     * Pattern of the redirect_target option: scheme://host[:port].
+     */
+    private const TARGET_PATTERN = '~^(?<scheme>https?|\*)://(?<host>\*|(?:\*\.)?[^\s*/:?#@\[\]]+|\[[0-9a-f:.]+\])(?::(?<port>\d+))?$~iD';
+
     /**
      * Rule on how to redirect, change method for the new request.
      *
@@ -86,9 +93,17 @@ final class RedirectPlugin implements Plugin
      * false    will ditch all previous headers
      * string[] will keep only headers with the specified names
      *
-     * Authorization, Proxy-Authorization and Cookie are never sent to a different origin, regardless of this setting.
+     * Regardless of this setting, Authorization, Proxy-Authorization and Cookie are only sent to a different origin if the
+     * redirect targets name it specifically.
      */
     private $preserveHeader;
+
+    /**
+     * Where redirections may lead to in addition to the same origin: "*" or patterns.
+     *
+     * @var string[]
+     */
+    private $redirectTargets;
 
     /**
      * Store all previous redirect from 301 / 308 status code.
@@ -115,19 +130,36 @@ final class RedirectPlugin implements Plugin
     private $streamFactory;
 
     /**
-     * @param array{'preserve_header'?: bool|string[], 'use_default_for_multiple'?: bool, 'strict'?: bool, 'stream_factory'?:StreamFactoryInterface} $config
+     * @param array{'preserve_header'?: bool|string[], 'use_default_for_multiple'?: bool, 'strict'?: bool, 'stream_factory'?:StreamFactoryInterface, 'redirect_target'?: string|string[]} $config
      *
      * Configuration options:
      *   - preserve_header: True keeps all headers, false remove all of them, an array is interpreted as a list of header names to keep.
      *     Regardless of this option, the Authorization, Proxy-Authorization and Cookie headers are removed when redirecting
-     *     to a different origin
+     *     to a different origin, unless redirect_target names it specifically
      *   - use_default_for_multiple: Whether the location header must be directly used for a multiple redirection status code (300)
      *   - strict: When true, redirect codes 300, 301, 302 will not modify request method and body
      *   - stream_factory: If set, must be a PSR-17 StreamFactoryInterface - if not set, we try to discover one
+     *   - redirect_target: Where redirections may lead to, other redirections throw a DisallowedRedirectionException.
+     *     The same scheme, host and port are always allowed, and so is the upgrade from HTTP to HTTPS on the default ports.
+     *       - []: Nothing else
+     *       - "*": Everything. This is the default, but relying on the default is deprecated. It will be [] in version 3
+     *       - A pattern scheme://host[:port] or an array of patterns, for example "https://example.com" or
+     *         "*://*.example.com:8080". The scheme is http, https or "*". The host can be "*" or start with "*." to match all
+     *         subdomains. Without a port, only the default port matches.
+     *     Targets that match a pattern with a specific host, such as "https://example.com" or "https://*.example.com", also
+     *     receive the credentials of the request, as far as preserve_header keeps them. Credentials are removed if only a
+     *     generic pattern matches: "*", any host ("https://*"), a top level domain ("https://*.com"), or any scheme
+     *     ("*://example.com") when the redirection downgrades from HTTPS to HTTP.
      */
     public function __construct(array $config = [])
     {
+        if (!array_key_exists('redirect_target', $config)) {
+            @trigger_error('Not setting the "redirect_target" option of the RedirectPlugin is deprecated. The default will change from "*" to an empty array in version 3.0, to only allow redirections to the same origin.', \E_USER_DEPRECATED);
+            $config['redirect_target'] = '*';
+        }
+
         $resolver = new OptionsResolver();
+        $resolver->setDefined('redirect_target');
         $resolver->setDefaults([
             'preserve_header' => true,
             'use_default_for_multiple' => true,
@@ -138,6 +170,7 @@ final class RedirectPlugin implements Plugin
         $resolver->setAllowedTypes('use_default_for_multiple', 'bool');
         $resolver->setAllowedTypes('strict', 'bool');
         $resolver->setAllowedTypes('stream_factory', [StreamFactoryInterface::class, 'null']);
+        $resolver->setAllowedTypes('redirect_target', ['string', 'string[]']);
         $resolver->setNormalizer('preserve_header', function (OptionsResolver $resolver, $value) {
             if (is_bool($value) && false === $value) {
                 return [];
@@ -160,6 +193,13 @@ final class RedirectPlugin implements Plugin
         }
 
         $this->streamFactory = $options['stream_factory'];
+
+        $this->redirectTargets = (array) $config['redirect_target'];
+        foreach ($this->redirectTargets as $redirectTarget) {
+            if ('*' !== $redirectTarget && 1 !== preg_match(self::TARGET_PATTERN, $redirectTarget)) {
+                throw new InvalidOptionsException(sprintf('The redirect target "%s" is invalid. Expected "*" or a pattern like "https://*.example.com:8080" without a path.', $redirectTarget));
+            }
+        }
     }
 
     public function handleRequest(RequestInterface $request, callable $next, callable $first): Promise
@@ -181,6 +221,11 @@ final class RedirectPlugin implements Plugin
             }
 
             $uri = $this->createUri($response, $request);
+            // permanent redirections are only stored after this check, so it is not needed when using the storage
+            if (!$this->isTargetAllowed($request->getUri(), $uri)) {
+                throw new DisallowedRedirectionException(sprintf('Redirection to "%s://%s" is not allowed by the redirect_target option', $uri->getScheme(), $uri->withUserInfo('')->getAuthority()), $request, $response);
+            }
+
             $redirectRequest = $this->buildRedirectRequest($request, $uri, $statusCode);
             $chainIdentifier = \PHP_VERSION_ID < 70200 ? spl_object_hash((object) $first) : (string) spl_object_id((object) $first);
 
@@ -253,8 +298,7 @@ final class RedirectPlugin implements Plugin
 
     private function buildRedirectRequest(RequestInterface $originalRequest, UriInterface $targetUri, int $statusCode): RequestInterface
     {
-        if (self::isCrossOrigin($originalRequest->getUri(), $targetUri)) {
-            // the credentials are meant for the original server only
+        if (!$this->isTrustedWithCredentials($originalRequest->getUri(), $targetUri)) {
             $targetUri = $targetUri->withUserInfo('');
             $originalRequest = $originalRequest->withoutHeader('Authorization');
             $originalRequest = $originalRequest->withoutHeader('Proxy-Authorization');
@@ -287,7 +331,7 @@ final class RedirectPlugin implements Plugin
     }
 
     /**
-     * Whether the target has a different origin than the original URI and must not receive its credentials.
+     * Whether the target has a different origin than the original URI.
      *
      * The upgrade from HTTP to HTTPS on the default ports of the same host is not considered cross origin. It is common
      * and exposes nothing new, as the credentials have already been sent to that host over an unencrypted connection.
@@ -298,14 +342,80 @@ final class RedirectPlugin implements Plugin
             return true;
         }
 
-        $originalPort = $original->getPort() ?? ('https' === $original->getScheme() ? 443 : 80);
-        $targetPort = $target->getPort() ?? ('https' === $target->getScheme() ? 443 : 80);
+        $originalPort = self::getPort($original);
+        $targetPort = self::getPort($target);
 
         if ('http' === $original->getScheme() && 80 === $originalPort && 'https' === $target->getScheme() && 443 === $targetPort) {
             return false;
         }
 
         return $original->getScheme() !== $target->getScheme() || $originalPort !== $targetPort;
+    }
+
+    private static function getPort(UriInterface $uri): int
+    {
+        return $uri->getPort() ?? ('https' === $uri->getScheme() ? 443 : 80);
+    }
+
+    /**
+     * Whether the credentials of the original request may be sent to the target.
+     *
+     * This is the case for the same origin, and for targets that the redirect_target option names specifically. Generic
+     * patterns only allow to follow the redirection.
+     */
+    private function isTrustedWithCredentials(UriInterface $original, UriInterface $target): bool
+    {
+        if (!self::isCrossOrigin($original, $target)) {
+            return true;
+        }
+
+        $isDowngrade = 'https' === $original->getScheme() && 'https' !== $target->getScheme();
+        foreach ($this->redirectTargets as $redirectTarget) {
+            $isGeneric = '*' === $redirectTarget
+                // any host or a whole top level domain
+                || 1 === preg_match('~://\*(?:\.[^.:]+\.?)?(?::\d+)?$~D', $redirectTarget)
+                || ($isDowngrade && 0 === strpos($redirectTarget, '*://'));
+
+            if (!$isGeneric && self::matchesPattern($target, $redirectTarget)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the redirect_target option allows to redirect from the original URI to the target.
+     */
+    private function isTargetAllowed(UriInterface $original, UriInterface $target): bool
+    {
+        if (!self::isCrossOrigin($original, $target)) {
+            return true;
+        }
+
+        foreach ($this->redirectTargets as $redirectTarget) {
+            if ('*' === $redirectTarget || self::matchesPattern($target, $redirectTarget)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static function matchesPattern(UriInterface $uri, string $pattern): bool
+    {
+        if (1 !== preg_match(self::TARGET_PATTERN, strtolower($pattern), $parts)) {
+            return false;
+        }
+
+        $host = strtolower($uri->getHost());
+        $hostMatches = 0 === strpos($parts['host'], '*.')
+            ? substr($host, 1 - strlen($parts['host'])) === substr($parts['host'], 1)
+            : in_array($parts['host'], ['*', $host], true);
+
+        return $hostMatches
+            && in_array($parts['scheme'], ['*', $uri->getScheme()], true)
+            && self::getPort($uri) === (int) ($parts['port'] ?? ('https' === $uri->getScheme() ? 443 : 80));
     }
 
     /**

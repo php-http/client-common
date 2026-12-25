@@ -2,10 +2,27 @@
 
 ## Unreleased
 
-- Security (GHSA-rgp7-38fv-5m7h): When redirecting to a different origin, `RedirectPlugin` no longer sends the
-  `Authorization`, `Proxy-Authorization` and `Cookie` headers and the user info of the URI to a different origin,
-  regardless of the `preserve_header` option. The credentials are kept when the scheme, host and port stay the same,
-  and when the same host redirects from HTTP to HTTPS on the default ports.
+- [RedirectPlugin Security] (GHSA-rgp7-38fv-5m7h): When following a redirect to a different origin, `RedirectPlugin` no
+  longer sends the `Authorization`, `Proxy-Authorization` and `Cookie` headers and the user info of the URI
+  (`https://user:password@example.com`), regardless of the `preserve_header` option. The credentials are kept when host
+  and port stay the same, and the scheme either stays the same or is upgraded from HTTP to HTTPS on the default ports.
+  They are also kept when the new `redirect_target` option names the target specifically, see below.
+
+  In many practical cases, the plugins add the confidential headers. On a redirect, they will be re-added as the
+  RedirectPlugin restarts the plugin chain. For this use case, RedirectPlugin now supports the `redirect_target` option
+  to limit where redirections may lead to. The same origin is always allowed. Set the option to an empty array to allow
+  nothing else, or to a pattern for the scheme, host and port such as `https://*.example.com`, or an array of those. Any
+  other target throws a `DisallowedRedirectionException`.
+
+  Targets that match a pattern with a specific host, such as `https://example.com` or `https://*.example.com`, also
+  receive the credentials, as far as `preserve_header` keeps them. The credentials are removed if only a generic pattern
+  matches, such as `*`, `https://*` or `https://*.com`, or `*://example.com` when redirecting from HTTPS to HTTP.
+
+  If you set `preserve_header=true` on the RedirectPlugin, make sure to either restrict the `redirect_target`, or change
+  `preserve_header` to an allowlist of headers that are not confidential.
+
+  Deprecated not setting the `redirect_target` option. The default is `*` to allow all redirections, and will change to
+  an empty array in version 3, to only allow the same origin.
 
 ## 2.7.4 - 2026-12-12
 
