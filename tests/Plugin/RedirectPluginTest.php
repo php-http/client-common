@@ -390,8 +390,6 @@ class RedirectPluginTest extends TestCase
 
     /**
      * @dataProvider provideInvalidRedirectTargets
-     *
-     * @param mixed $redirectTarget
      */
     public function testInvalidRedirectTarget($redirectTarget): void
     {

@@ -20,7 +20,6 @@ use Psr\Http\Message\RequestInterface;
  * Otherwise, you risk leaking credentials to malicious hosts.
  *
  * @see RedirectPlugin
- *
  * @see https://en.wikipedia.org/wiki/List_of_HTTP_header_fields
  *
  * @author Soufiane Ghzal <sghzal@gmail.com>

@@ -94,7 +94,7 @@ final class RedirectPlugin implements Plugin
      * string[] will keep only headers with the specified names
      *
      * Regardless of this setting, Authorization, Proxy-Authorization and Cookie are only sent to a different origin if the
-     * redirect targets name it specifically.
+     * redirect targets name it specifically
      */
     private $preserveHeader;
 
