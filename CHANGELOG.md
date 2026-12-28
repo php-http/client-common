@@ -1,6 +1,6 @@
 # Change Log
 
-## Unreleased
+## 2.7.5 - 2026-12-28
 
 - [RedirectPlugin Security] (GHSA-rgp7-38fv-5m7h): When following a redirect to a different origin, `RedirectPlugin` no
   longer sends the `Authorization`, `Proxy-Authorization` and `Cookie` headers and the user info of the URI
